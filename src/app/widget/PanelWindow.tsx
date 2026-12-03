@@ -1,4 +1,4 @@
-import { createSignal, For, Index, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Index, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -6,6 +6,7 @@ import { getCurrentWindow, monitorFromPoint } from "@tauri-apps/api/window";
 import { metrics, moduleOutputs, moduleHistory, modules, collapsedModules, toggleModuleCollapsed, initStores } from "./stores";
 import { Sparkline, ProgressBar, usageColor } from "../components/ModuleStyles";
 import { BatteryMeter, CpuMeter, DiskMeter, MemMeter, NetMeter } from "./Meters";
+import { ringLayout, ringLegend } from "./ringLayout";
 import "./panel.css";
 import type { ModuleConfig, ModuleItem, ModuleOutput } from "../../types";
 
@@ -282,7 +283,7 @@ function ModuleRow(props: { mod: ModuleConfig }) {
               <div class="ring-line">
                 <span class="ring-line-left">
                   <Show when={!isErr() && ringFallbackItem()[0]}>
-                    {(it) => <span class="ring-dot" style={{ background: ringItemColor(it(), 0) }} />}
+                    {(it) => <span class="ring-dot" style={{ background: ringLegend([it()])[0] ?? undefined }} />}
                   </Show>
                   <span class="ring-v" classList={{ err: isErr() }} style={{ color: isErr() ? undefined : (color() ?? "#4cc2ff") }}>
                     {text()}
@@ -444,39 +445,10 @@ function ModuleItems(props: { mod: ModuleConfig; out: ModuleOutput; click: Modul
 
 /* ---------- 嵌套圆环样式（style: "rings"） ---------- */
 
-const RING_BLUE = "#4cc2ff";
-const RING_PURPLE = "#a78bfa";
-const RING_TEAL = "#5eead4";
-
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-
-function ringItemColor(it: ModuleItem, idx: number): string {
-  if (it.color) return it.color;
-  const lbl = it.label.trim().toLowerCase();
-  if (lbl === "7d" || lbl === "weekly" || lbl === "周") return RING_PURPLE;
-  return idx === 0 ? RING_BLUE : idx === 1 ? RING_PURPLE : RING_TEAL;
-}
 
 const isWarnBadge = (b?: string | null) => !!b && /暂停|停|限|错/.test(b);
 const isPausedBadge = (b?: string | null) => !!b && /暂停/.test(b);
-
-interface RingSpec {
-  r: number;
-  sw: number;
-}
-
-const RING_LAYOUTS: Record<30 | 36, Record<1 | 2 | 3, RingSpec[]>> = {
-  36: {
-    1: [{ r: 14.5, sw: 3.2 }],
-    2: [{ r: 17.5, sw: 3.2 }, { r: 11.8, sw: 2.8 }],
-    3: [{ r: 18.5, sw: 2.6 }, { r: 13.5, sw: 2.4 }, { r: 8.5, sw: 2.2 }],
-  },
-  30: {
-    1: [{ r: 12, sw: 2.8 }],
-    2: [{ r: 14, sw: 2.8 }, { r: 9.2, sw: 2.5 }],
-    3: [{ r: 14.5, sw: 2.4 }, { r: 10.5, sw: 2.2 }, { r: 6.5, sw: 2.0 }],
-  },
-};
 
 function useRingReady() {
   const [ready, setReady] = createSignal(false);
@@ -489,51 +461,47 @@ function useRingReady() {
 
 function RingSvg(props: { size: 30 | 36; items: ModuleItem[]; loading?: boolean }) {
   const ready = useRingReady();
-  const vb = () => (props.size === 30 ? 36 : 44);
-  const cx = () => vb() / 2;
-  const numeric = () => props.items.filter((it) => it.value != null).slice(0, 3);
-  const specs = () => {
-    const n = numeric().length;
-    const key = (n >= 3 ? 3 : n === 2 ? 2 : 1) as 1 | 2 | 3;
-    return RING_LAYOUTS[props.size][key];
-  };
+  const rings = createMemo(() => ringLegend(props.items).flatMap((color, index) => (
+    color ? [{ color, ratio: clamp01(props.items[index].value!) }] : []
+  )));
+  const layout = createMemo(() => ringLayout(props.size, rings().length));
+  const diameter = () => layout().diameter;
+  const center = () => layout().center;
+  const stroke = () => layout().stroke;
+  const radius = (index: number) => layout().radius(index);
 
   return (
-    <svg class="ring-svg" viewBox={`0 0 ${vb()} ${vb()}`} width={props.size} height={props.size}>
+    <svg class="ring-svg" viewBox={`0 0 ${diameter()} ${diameter()}`} width={diameter()} height={diameter()} aria-hidden="true">
       <Show
-        when={numeric().length > 0}
+        when={rings().length > 0}
         fallback={
           <>
-            <circle class="ring-track" cx={cx()} cy={cx()} r={specs()[0].r} stroke-width={specs()[0].sw} />
+            <circle class="ring-track" cx={center()} cy={center()} r={radius(0)} stroke-width={stroke()} />
             <Show when={!props.loading}>
-              <text class="ring-err-mark" x={cx()} y={cx() + 0.5}>!</text>
+              <text class="ring-err-mark" x={center()} y={center() + 0.5}>!</text>
             </Show>
           </>
         }
       >
-        <Index each={numeric()}>
-          {(it, i) => {
-            const spec = () => specs()[i] ?? specs()[specs().length - 1];
-            const circ = () => 2 * Math.PI * spec().r;
-            const ratio = () => clamp01(it().value ?? 0);
-            const dashOffset = () => circ() * (1 - (ready() ? ratio() : 0));
-            return (
-              <>
-                <circle class="ring-track" cx={cx()} cy={cx()} r={spec().r} stroke-width={spec().sw} />
-                <circle
-                  class="ring-arc"
-                  cx={cx()}
-                  cy={cx()}
-                  r={spec().r}
-                  stroke={ringItemColor(it(), i)}
-                  stroke-width={spec().sw}
-                  transform={`rotate(-90 ${cx()} ${cx()})`}
-                  stroke-dasharray={circ().toFixed(2)}
-                  stroke-dashoffset={dashOffset().toFixed(2)}
-                />
-              </>
-            );
-          }}
+        <Index each={rings()}>
+          {(ring, i) => (
+            <>
+              <circle class="ring-track" cx={center()} cy={center()} r={radius(i)} stroke-width={stroke()} />
+              <circle
+                class="ring-arc"
+                cx={center()}
+                cy={center()}
+                r={radius(i)}
+                stroke={ring().color}
+                stroke-width={stroke()}
+                transform={`rotate(-90 ${center()} ${center()})`}
+                pathLength={100}
+                stroke-dasharray="100"
+                stroke-dashoffset={String(100 * (1 - (ready() ? ring().ratio : 0)))}
+                opacity={ring().ratio > 0 ? 1 : 0}
+              />
+            </>
+          )}
         </Index>
       </Show>
     </svg>
@@ -656,6 +624,7 @@ function ModuleRings(props: { mod: ModuleConfig; out: ModuleOutput; click: Modul
 function SinglePoolRingCard(props: { group: GroupBlock }) {
   const paused = () => isPausedBadge(props.group.badge);
   const tip = () => formatTooltip(props.group.name, props.group.items);
+  const colors = createMemo(() => ringLegend(props.group.items));
   return (
     <div class="ring-card" classList={{ dimmed: paused() }} title={tip()}>
       <RingSvg size={36} items={props.group.items} />
@@ -670,17 +639,17 @@ function SinglePoolRingCard(props: { group: GroupBlock }) {
         </div>
         <Index each={props.group.items}>
           {(it, i) => {
-            const col = () => ringItemColor(it(), i);
+            const col = () => colors()[i];
             return (
               <div class="ring-line">
                 <span class="ring-line-left">
-                  <Show when={it().value != null}>
-                    <span class="ring-dot" style={{ background: col() }} />
+                  <Show when={col()}>
+                    {(color) => <span class="ring-dot" style={{ background: color() }} />}
                   </Show>
                   <Show when={it().label && it().label !== "—"}>
                     <span class="ring-k">{it().label}</span>
                   </Show>
-                  <span class="ring-v" style={{ color: it().value != null ? col() : "#9a9aa4" }}>{it().text}</span>
+                  <span class="ring-v" style={{ color: col() ?? "#9a9aa4" }}>{it().text}</span>
                 </span>
                 <Show when={it().sub}>
                   {(s) => <span class="ring-sub">{s()}</span>}
@@ -739,60 +708,66 @@ function MultiPoolRingGroup(props: { group: GroupBlock; collapsed: boolean; onTo
       <Show when={!props.collapsed}>
         <div class="ring-mini-grid" style={{ "grid-template-columns": `repeat(${cols()}, minmax(0, 1fr))` }}>
           <Index each={props.group.pools}>
-            {(pool) => (
-              <div
-                class="ring-mini"
-                title={formatTooltip(`${props.group.name} · ${pool().name}`, pool().items, pool().desc)}
-                onMouseEnter={() => setHoveredPool(pool().name)}
-                onMouseLeave={() => setHoveredPool((cur) => (cur === pool().name ? null : cur))}
-              >
-                <RingSvg size={30} items={pool().items} />
-                <span class="ring-mini-name">{pool().name}</span>
-                <div class="ring-mini-vals">
-                  <Index each={pool().items}>
-                    {(it, idx) => (
-                      <>
-                        <Show when={idx > 0}><span class="ring-mini-sep">/</span></Show>
-                        <span style={{ color: it().value != null ? ringItemColor(it(), idx) : "#9a9aa4" }}>{it().text}</span>
-                      </>
-                    )}
-                  </Index>
+            {(pool) => {
+              const colors = createMemo(() => ringLegend(pool().items));
+              return (
+                <div
+                  class="ring-mini"
+                  title={formatTooltip(`${props.group.name} · ${pool().name}`, pool().items, pool().desc)}
+                  onMouseEnter={() => setHoveredPool(pool().name)}
+                  onMouseLeave={() => setHoveredPool((cur) => (cur === pool().name ? null : cur))}
+                >
+                  <RingSvg size={30} items={pool().items} />
+                  <span class="ring-mini-name">{pool().name}</span>
+                  <div class="ring-mini-vals">
+                    <Index each={pool().items}>
+                      {(it, idx) => (
+                        <>
+                          <Show when={idx > 0}><span class="ring-mini-sep">/</span></Show>
+                          <span style={{ color: colors()[idx] ?? "#9a9aa4" }}>{it().text}</span>
+                        </>
+                      )}
+                    </Index>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            }}
           </Index>
         </div>
       </Show>
 
       <Show when={!props.collapsed && activePool()}>
-        {(pool) => (
-          <div class="ring-tip">
-            <div class="ring-tip-title">
-              <span>{props.group.name} · {pool().name}</span>
-            </div>
-            <Show when={pool().desc}>
-              {(d) => <div class="ring-tip-desc">{d()}</div>}
-            </Show>
-            <Index each={pool().items}>
-              {(it, i) => {
-                const col = () => ringItemColor(it(), i);
-                return (
-                  <div class="ring-tip-row">
-                    <span>
-                      <Show when={it().value != null}>
-                        <span class="ring-dot inline" style={{ background: col() }} />
+        {(pool) => {
+          const colors = createMemo(() => ringLegend(pool().items));
+          return (
+            <div class="ring-tip">
+              <div class="ring-tip-title">
+                <span>{props.group.name} · {pool().name}</span>
+              </div>
+              <Show when={pool().desc}>
+                {(d) => <div class="ring-tip-desc">{d()}</div>}
+              </Show>
+              <Index each={pool().items}>
+                {(it, i) => {
+                  const col = () => colors()[i];
+                  return (
+                    <div class="ring-tip-row">
+                      <span>
+                        <Show when={col()}>
+                          {(color) => <span class="ring-dot inline" style={{ background: color() }} />}
+                        </Show>
+                        {it().label} {it().text}
+                      </span>
+                      <Show when={it().sub}>
+                        {(s) => <span class="ring-tip-sub">{s() === "已重置" ? "已重置" : `${s()} 后重置`}</span>}
                       </Show>
-                      {it().label} {it().text}
-                    </span>
-                    <Show when={it().sub}>
-                      {(s) => <span class="ring-tip-sub">{s() === "已重置" ? "已重置" : `${s()} 后重置`}</span>}
-                    </Show>
-                  </div>
-                );
-              }}
-            </Index>
-          </div>
-        )}
+                    </div>
+                  );
+                }}
+              </Index>
+            </div>
+          );
+        }}
       </Show>
     </div>
   );

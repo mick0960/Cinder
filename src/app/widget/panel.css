@@ -241,8 +241,8 @@
 .ring-line-left { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .ring-dot { width: 5px; height: 5px; border-radius: 999px; flex: none; }
 .ring-dot.inline { display: inline-block; margin-right: 4px; vertical-align: 1px; }
-.ring-k { color: #8a8a94; flex: none; }
-.ring-v { font-weight: 600; }
+.ring-k { color: #8a8a94; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ring-v { font-weight: 600; flex: none; }
 .ring-v.err { color: #c77; }
 .ring-sub { color: #84848e; font-size: 9.5px; white-space: nowrap; }
 
@@ -270,7 +270,7 @@
   max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ring-mini-vals {
-  display: flex; align-items: center; gap: 2px; margin-top: 1px;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; margin-top: 1px;
   font-size: 9px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums;
 }
 .ring-mini-sep { opacity: 0.35; color: #9a9aa4; }
