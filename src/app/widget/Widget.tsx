@@ -1,6 +1,7 @@
 import { createSignal, onCleanup } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import bonfireFrame7 from "../../assets/bonfire/7.png?url";
 import { character, runners, idle, initStores, loadRunners, stepDriveLevel } from "./stores";
 import "./panel.css";
 
@@ -95,5 +96,20 @@ function Cat(props: { character: () => string }) {
     return r && r.frames.length > 0 ? r.frames : BUILTIN_FRAMES;
   };
   const frame = useFrameClock(() => frames().length);
-  return <img class="cat" classList={{ ember: idle() }} width="64" height="64" draggable={false} src={frames()[frame() % frames().length]} />;
+  const currentFrame = () => {
+    const urls = frames();
+    return urls[frame() % urls.length];
+  };
+  return (
+    <img
+      class="cat"
+      classList={{ ember: idle() }}
+      width="64"
+      height="64"
+      draggable={false}
+      src={currentFrame()}
+      // 第 7 帧的柴堆向右偏了 1.5 个原图像素，显示时缩小为 64×64。
+      style={{ translate: currentFrame() === bonfireFrame7 ? "-0.75px" : undefined }}
+    />
+  );
 }
